@@ -5,7 +5,7 @@ Repository tests stay in their repositories (plugin/tests, extension/tests); thi
 cross-component tests (decision 2026-11-12). The runner starts every selected suite at once, each with its own
 internal parallelism, and runs suites that share a single resource (the sandbox debug bridge) one after another.
 
-    python3 tests/run.py                      # quick tier: code checks of every repository
+    python3 tests/run.py                      # quick tier: repository checks + offline chaos/compat/install
     python3 tests/run.py --tier full          # + browser fixtures and sandbox end-to-end scenarios
     python3 tests/run.py --only plugin/pytest extension/unit
     python3 tests/run.py --kind static        # one test kind across repositories
@@ -16,8 +16,9 @@ internal parallelism, and runs suites that share a single resource (the sandbox 
 Exit code 0 when no selected suite failed (skipped suites are listed with their reason), 1 otherwise. Logs of failed
 suites stay in a system temp directory whose path is printed; nothing is written inside the workspace.
 
-The offline system suites generate packages in disposable consumer homes: install exercises all host layouts,
-compat checks same-base-version build replacement, and chaos checks corrupt-registry refusal and recovery.
+The offline system suites generate packages in disposable consumer homes and drive them with fake providers (no
+model is contacted): install checks every host package and the VSIX file list, compat upgrades records written by
+the newest release tags, and chaos injects provider hangs, killed workers, damaged records and failed writes.
 They do not install into real provider registries or claim historical-version migration coverage.
 """
 from __future__ import annotations
@@ -63,14 +64,6 @@ def count(pattern: str, text: str) -> int | None:
 def pytest_counts(text: str) -> dict[str, int]:
     summary = next((line for line in reversed(text.splitlines()) if re.search(r"\d+ (passed|failed|error)", line)), "")
     return {name: int(number) for number, name in re.findall(r"(\d+) (passed|failed|skipped|errors?)", summary)}
-
-
-def unittest_counts(text: str) -> dict[str, int]:
-    counts = {"total": count(r"^Ran (\d+) tests?", text) or 0}
-    for name in ("failures", "errors", "skipped"):
-        if (value := count(rf"\b{name}=(\d+)", text)) is not None:
-            counts[name] = value
-    return counts
 
 
 def node_test_counts(text: str) -> dict[str, int]:
@@ -161,9 +154,14 @@ def suites(workers: int) -> list[Suite]:
         Suite("system/scenarios", "system e2e", ("full", "long"), ROOT,
               ["node", "tests/system/debug-scenario.mjs", "run", "all"], scenario_counts,
               exclusive="debug-bridge", isolated_env=False, skip=bridge_skip),
-        *[Suite(f"system/{kind}", kind, ("full", "long"), ROOT,
-                [sys.executable, "-B", "-m", "unittest", "discover", "-s", f"tests/{kind}", "-v"],
-                unittest_counts, env={"PYTHONPATH": str(ROOT / "tests/system")})
+        # Cross-component Python tests: one pytest-xdist worker per test, so slow fault scenarios overlap.
+        *[Suite(f"system/{kind}", kind, TIERS, ROOT,
+                # The plugin's requirements are what the installed runtime's managed environment provides.
+                [*uv, "--with-requirements", "plugin/requirements.txt", "--with", "pytest", "--with", "pytest-xdist",
+                 "python", "-m", "pytest", f"tests/{kind}", "-q",
+                 "-p", "no:cacheprovider", "-n", str(min(workers, 8)), "--dist=load"],
+                pytest_counts, env={"PYTHONPATH": str(ROOT / "tests/system"), "PYTHONDONTWRITEBYTECODE": "1"},
+                skip=tool_skip("uv"))
           for kind in ("chaos", "compat", "install")],
     ]
 
@@ -261,7 +259,7 @@ def table(outcomes: list[Outcome]) -> str:
         rows.append((outcome.suite.name, outcome.suite.kind, outcome.status, counts or "-",
                      f"{outcome.seconds:.0f}s" if outcome.status != "skipped" else "-"))
     widths = [max(len(row[index]) for row in rows) for index in range(len(rows[0]))]
-    lines = ["  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in rows]
+    lines = ["  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip() for row in rows]
     lines.insert(1, "  ".join("-" * width for width in widths))
     return "\n".join(lines)
 
