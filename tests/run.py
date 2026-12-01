@@ -62,13 +62,18 @@ def count(pattern: str, text: str) -> int | None:
 
 
 def pytest_counts(text: str) -> dict[str, int]:
+    """Expected failures (`xfail(strict=True)`, known defects pinned by refactoring phase 1) are counted, not hidden."""
     summary = next((line for line in reversed(text.splitlines()) if re.search(r"\d+ (passed|failed|error)", line)), "")
-    return {name: int(number) for number, name in re.findall(r"(\d+) (passed|failed|skipped|errors?)", summary)}
+    return {name: int(number) for number, name in re.findall(r"(\d+) (passed|failed|skipped|xfailed|xpassed|errors?)", summary)}
 
 
 def node_test_counts(text: str) -> dict[str, int]:
-    return {name: value for name in ("pass", "fail", "skipped", "cancelled")
-            if (value := count(rf"^(?:#|ℹ) {name} (\d+)$", text)) is not None}
+    """Node's TODO count is the extension's expected failures (tests/support/expected-failure.mjs)."""
+    counts = {name: value for name in ("pass", "fail", "skipped", "cancelled", "todo")
+              if (value := count(rf"^(?:#|ℹ) {name} (\d+)$", text)) is not None}
+    if "todo" in counts:
+        counts["xfailed"] = counts.pop("todo")
+    return counts
 
 
 def eslint_counts(text: str) -> dict[str, int]:
@@ -148,6 +153,9 @@ def suites(workers: int) -> list[Suite]:
               eslint_counts, skip=tool_skip("node")),
         Suite("extension/static", "static", TIERS, EXTENSION,
               ["node", "scripts/check-static.mjs"], lambda _: {}, skip=tool_skip("node")),
+        # Module boundaries, cycles, file-size ceilings and duplicated status sets against the recorded baseline.
+        Suite("extension/boundaries", "static", TIERS, EXTENSION,
+              ["node", "scripts/check-boundaries.mjs"], lambda _: {}, skip=tool_skip("node")),
         Suite("extension/browser", "rendering", ("full", "long"), EXTENSION,
               ["node", "scripts/check-browser.mjs", "--strict", "--jobs", str(max(2, workers // 2))], browser_counts,
               skip=tool_skip("node")),
