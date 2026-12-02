@@ -4,8 +4,8 @@ The extension's timeline no longer reads run files: the plugin's `history` scree
 request, result, interview questions and generated images. This runs the extension's own code (TypeScript through
 its test loader) on the plugin's files:
 - the timeline module turns the plugin's pinned history example into messages;
-- the plugin's image rules (runtime/screen/images.py) give the images the extension's own reader
-  (generated-images.ts, still used for live runs until unit E3) gives for the same provider events;
+- the live display shows the `image` events the plugin's image rules (runtime/screen/images.py) put in a run's events
+  snapshot as the plugin found them (unit E3 removed the extension's own reader of provider image events);
 - the extension names a conversation page file with the plugin's page key, so it can read it without asking.
 """
 from __future__ import annotations
@@ -61,7 +61,7 @@ console.log(JSON.stringify({ page, conversations: savedConversations(snapshot) }
     assert page["conversations"] == example["conversations"]
 
 
-def test_plugin_and_extension_read_generated_images_alike(tmp_path):
+def test_the_live_display_shows_the_plugin_image_events(tmp_path):
     project, run = tmp_path / "project", tmp_path / "run"
     project.mkdir()
     run.mkdir()
@@ -84,15 +84,13 @@ def test_plugin_and_extension_read_generated_images_alike(tmp_path):
         {"type": "item.completed", "item": {"id": "read", "type": "mcp_tool_call", "tool": "read_image", "result": "x"}},
         {"type": "turn.completed"},
     ]
-    extension = node("""
-const { generatedImages } = await importTypeScript("src/infrastructure/agent-factory/runtime/generated-images.ts");
-const [events, project, resultPath] = [JSON.parse(process.argv[1]), process.argv[2], process.argv[3]];
-const found = [];
-for (const event of events) found.push(await generatedImages(event, project, resultPath));
-console.log(JSON.stringify(found));
-""", json.dumps(events), str(project), str(run / "result.md"))
-    plugin = [images.from_event(event, project, run) for event in events]
-    assert plugin == extension
+    plugin = [image for event in events for image in images.from_event(event, project, run)]
+    shown = node("""
+const { imageOf } = await importTypeScript("src/infrastructure/agent-factory/runtime/runs/run-events.ts");
+console.log(JSON.stringify(JSON.parse(process.argv[1]).map(event => imageOf(event))));
+""", json.dumps([{"seq": index + 1, "type": "image", **image} for index, image in enumerate(plugin)]))
+    assert shown == plugin
+    assert {image["phase"] for image in plugin} == {"ready", "failed", "generating"}
 
 
 def test_the_extension_finds_the_plugin_page_files():

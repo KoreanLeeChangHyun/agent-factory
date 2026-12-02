@@ -1,14 +1,18 @@
-"""Cross-component check of the screen snapshot contract (refactoring unit P8).
+"""Cross-component check of the screen snapshot contract (refactoring units P8 and E3).
 
 The plugin's contract test writes and pins the example files in plugin/tests/contracts/screen_examples/; the
-extension reads the same files. Until the extension's snapshot reader exists (unit E3), `read_snapshot` below is
-the reading rule the boundary design gives the extension ("화면 스냅숏 계약": versions, staleness, no connection),
-and E3 replaces it with the extension's own reader module run on these files.
+extension reads the same files. For the kinds the extension reads (agent, events, history), the version rule is the
+extension's own snapshot reader (extension/src/infrastructure/agent-factory/screen/screen-client.ts, unit E3), run
+through its TypeScript test loader, and an events snapshot is read by that module's `events` reader. The kinds it does
+not read yet (project, catalog) keep `read_snapshot`'s rule, the one the boundary design gives the extension
+("화면 스냅숏 계약": versions, staleness, no connection).
 """
 from __future__ import annotations
 
 import copy
 import json
+import shutil
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,6 +25,41 @@ sys.path.insert(0, str(ROOT / "plugin" / "runtime"))
 from contracts import screen as contract  # noqa: E402
 
 KINDS = ("agent", "events", "history", "project", "catalog")
+EXTENSION = ROOT / "extension"
+READ_BY_EXTENSION = ("agent", "events", "history")
+needs_node = pytest.mark.skipif(shutil.which("node") is None or not (EXTENSION / "node_modules").is_dir(),
+                                reason="node and the extension's dependencies are needed")
+READER = """
+import { importTypeScript } from %s;
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+const { ScreenClient, compatibility } = await importTypeScript("src/infrastructure/agent-factory/screen/screen-client.ts");
+const document = JSON.parse(process.argv[1]);
+const head = Array.isArray(document) ? document[0] : document;
+const found = { compatibility: compatibility(head) };
+if (head.kind === "events") {
+  const root = await mkdtemp(join(tmpdir(), "af-screen-compat-"));
+  try {
+    const client = new ScreenClient({ root: async () => root, run: async () => ({ exitCode: 1, stdout: "", stderr: "offline" }) });
+    found.missing = (await client.events(head.agentId, head.runId, 0)) === undefined;
+    await mkdir(join(root, "events", head.agentId), { recursive: true });
+    await writeFile(join(root, "events", head.agentId, head.runId + ".jsonl"), document.map(line => JSON.stringify(line) + "\\n").join(""));
+    try { found.seqs = (await client.events(head.agentId, head.runId, 0)).events.map(event => event.seq); }
+    catch (error) { found.refused = String(error.message); }
+  } finally { await rm(root, { recursive: true, force: true }); }
+}
+console.log(JSON.stringify(found));
+"""
+
+
+def extension_read(document) -> dict:
+    """What the extension's snapshot reader module makes of one snapshot (agent, events and history kinds)."""
+    source = READER % json.dumps((EXTENSION / "tests" / "support" / "import-typescript.mjs").as_uri())
+    completed = subprocess.run(["node", "--input-type=module", "-e", source, json.dumps(document)], cwd=EXTENSION,
+                               capture_output=True, text=True, check=False, timeout=120)
+    assert completed.returncode == 0, completed.stderr
+    return json.loads(completed.stdout)
 
 
 def load(kind: str):
@@ -34,7 +73,13 @@ def read_snapshot(document, now: datetime) -> dict:
     if document is None:
         return {"state": "offline", "draw": False, "changesAllowed": False, "reason": "offline"}
     head = document[0] if isinstance(document, list) else document
-    if contract.compatibility(head) == "unsupported":
+    if head["kind"] in READ_BY_EXTENSION:
+        found = extension_read(document)
+        if found["compatibility"] == "unsupported" or "refused" in found:
+            return {"state": "version-mismatch", "draw": False, "changesAllowed": False, "reason": "version"}
+        if head["kind"] == "events":  # Every event line is read after its header, and none before the file exists.
+            assert found["missing"] and found["seqs"] == [line["seq"] for line in document[1:]]
+    elif contract.compatibility(head) == "unsupported":
         return {"state": "version-mismatch", "draw": False, "changesAllowed": False, "reason": "version"}
     until = head.get("freshUntil")
     stale = until is not None and now > datetime.fromisoformat(until.replace("Z", "+00:00"))
@@ -48,6 +93,7 @@ def test_example_files_exist_for_every_kind_the_contract_names():
         "events.jsonl" if kind == "events" else f"{kind}.json" for kind in KINDS)
 
 
+@needs_node
 @pytest.mark.parametrize("kind", KINDS)
 def test_each_example_is_drawn_with_its_header(kind):
     document = load(kind)
@@ -59,6 +105,7 @@ def test_each_example_is_drawn_with_its_header(kind):
     assert read_snapshot(document, generated)["state"] == "current"
 
 
+@needs_node
 @pytest.mark.parametrize("kind", ("agent", "project", "catalog"))
 def test_a_snapshot_past_fresh_until_keeps_its_content_and_shows_its_time(kind):
     document = load(kind)
@@ -68,6 +115,7 @@ def test_a_snapshot_past_fresh_until_keeps_its_content_and_shows_its_time(kind):
                                               "lastUpdated": document["generatedAt"]}
 
 
+@needs_node
 @pytest.mark.parametrize("kind", KINDS)
 def test_an_unknown_version_is_not_drawn_and_blocks_changes(kind):
     document = copy.deepcopy(load(kind))
