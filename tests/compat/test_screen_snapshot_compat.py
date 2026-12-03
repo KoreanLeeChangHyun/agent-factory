@@ -4,7 +4,7 @@ The plugin's contract test writes and pins the example files in plugin/tests/con
 extension reads the same files. For the kinds the extension reads (agent, events, history), the version rule is the
 extension's own snapshot reader (extension/src/infrastructure/agent-factory/screen/screen-client.ts, unit E3), run
 through its TypeScript test loader, and an events snapshot is read by that module's `events` reader. The kinds it does
-not read yet (project, catalog) keep `read_snapshot`'s rule, the one the boundary design gives the extension
+not read yet (project, catalog, tasks) keep `read_snapshot`'s rule, the one the boundary design gives the extension
 ("화면 스냅숏 계약": versions, staleness, no connection).
 """
 from __future__ import annotations
@@ -24,7 +24,7 @@ EXAMPLES = ROOT / "plugin" / "tests" / "contracts" / "screen_examples"
 sys.path.insert(0, str(ROOT / "plugin" / "runtime"))
 from contracts import screen as contract  # noqa: E402
 
-KINDS = ("agent", "events", "history", "project", "catalog")
+KINDS = ("agent", "events", "history", "project", "catalog", "tasks")  # tasks: unit 30, 마무리 플러그인
 EXTENSION = ROOT / "extension"
 READ_BY_EXTENSION = ("agent", "events", "history")
 needs_node = pytest.mark.skipif(shutil.which("node") is None or not (EXTENSION / "node_modules").is_dir(),

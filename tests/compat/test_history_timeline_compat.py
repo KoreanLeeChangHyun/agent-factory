@@ -86,7 +86,7 @@ def test_the_live_display_shows_the_plugin_image_events(tmp_path):
     ]
     plugin = [image for event in events for image in images.from_event(event, project, run)]
     shown = node("""
-const { imageOf } = await importTypeScript("src/infrastructure/agent-factory/runtime/runs/run-events.ts");
+const { imageOf } = await importTypeScript("src/infrastructure/agent-factory/runtime/runs/events.ts");
 console.log(JSON.stringify(JSON.parse(process.argv[1]).map(event => imageOf(event))));
 """, json.dumps([{"seq": index + 1, "type": "image", **image} for index, image in enumerate(plugin)]))
     assert shown == plugin

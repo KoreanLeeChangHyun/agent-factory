@@ -2,6 +2,7 @@
 import json
 import resource
 import signal
+import time
 
 from package_fixture import FAIL_PROVIDER, PackageFixture
 
@@ -24,6 +25,12 @@ class RecordFaultTests(PackageFixture):
             run_id = self.submit(self.package, agent, codex)["runId"]
             self.wait_terminal(self.package, agent, run_id)
             self.runs[agent] = run_id
+        # A run shows its terminal status first; its worker then still records the run's lesson facts, the pending
+        # lesson item and `pendingLessons` in its state (runs/worker.py `finally`). Snapshots compare a settled home.
+        deadline = time.monotonic() + 30
+        while (left := self.processes()) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertEqual(left, {}, "the fixture runs' workers did not exit")
         self.agents_root = next(self.home.glob("projects/*/agents"))
 
     def run_dir(self, agent):

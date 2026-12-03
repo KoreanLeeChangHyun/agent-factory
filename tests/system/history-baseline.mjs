@@ -80,7 +80,7 @@ const made = spawnSync('python3', ['-c', maker, project, execPath, String(RUNS),
 if (made.status !== 0) throw new Error(made.stderr);
 
 const { importTypeScript } = await import(join(ROOT, 'extension/tests/support/import-typescript.mjs'));
-const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/agent-client.ts');
+const { AgentFactoryClient } = await importTypeScript('src/infrastructure/agent-factory/runtime/client/agent-client.ts');
 const client = new AgentFactoryClient(execPath, project, 'python3');
 
 function io() {
