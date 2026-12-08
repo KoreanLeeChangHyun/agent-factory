@@ -1,17 +1,20 @@
 """Damaged runtime records and failed writes: errors stay local, nothing is destroyed, the rest keeps working."""
 import json
-import resource
-import signal
 import time
 
 from package_fixture import FAIL_PROVIDER, PackageFixture
 
+LIMITED_WRITER = """
+import os
+import resource
+import signal
+import sys
 
-def limit_file_size(size):
-    def apply():
-        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)  # EFBIG instead of a kill: the writer sees a disk-full error
-        resource.setrlimit(resource.RLIMIT_FSIZE, (size, size))
-    return apply
+size = int(sys.argv[1])
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)  # Let the writer receive EFBIG.
+resource.setrlimit(resource.RLIMIT_FSIZE, (size, size))
+os.execv(sys.executable, [sys.executable, *sys.argv[2:]])
+"""
 
 
 class RecordFaultTests(PackageFixture):
@@ -71,7 +74,8 @@ class RecordFaultTests(PackageFixture):
         other = self.base / "other project"
         other.mkdir()
         self.consumer, original = other, self.consumer
-        failed = self.cli(self.package, "init", success=False, preexec_fn=limit_file_size(len(valid) - 1))
+        failed = self.command("-c", LIMITED_WRITER, len(valid) - 1, self.package / "scripts/exec.py",
+                              "init", "--project-root", self.consumer, success=False)
         self.assertEqual(json.loads(failed.stdout)["error"]["code"], "runtime_failure")
         self.assertEqual(registry.read_bytes(), valid)
         leftovers = sorted(path.name for path in self.home.iterdir() if path.name.startswith(".registry.json."))

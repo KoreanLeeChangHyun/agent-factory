@@ -12,6 +12,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+from itertools import islice
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,15 +42,16 @@ class PackageFixture(unittest.TestCase):
         scratch = self.base / "tmp"
         scratch.mkdir()
         self.env = {key: value for key, value in os.environ.items()
-                    if not key.startswith("AGENT_FACTORY_") and key not in {"PYTHONPATH", "PYTHONHOME"}}
+                    if not key.startswith("AGENT_FACTORY_")
+                    and key not in {"PYTHONPATH", "PYTHONHOME", "CODEX_HOME", "CODEX_THREAD_ID"}}
         # HOME and TMPDIR too: provider configuration, caches and probe scratch stay inside the disposable tree.
         self.env.update(AGENT_FACTORY_HOME=str(self.home), HOME=str(user_home), TMPDIR=str(scratch),
                         PYTHONDONTWRITEBYTECODE="1")
 
-    def command(self, *argv, success=True, timeout=60, preexec_fn=None):
+    def command(self, *argv, success=True, timeout=60):
         process = subprocess.Popen([sys.executable, *map(str, argv)], cwd=self.consumer, env=self.env,
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   text=True, start_new_session=True, preexec_fn=preexec_fn)
+                                   text=True, start_new_session=True)
         try:
             stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -71,9 +73,9 @@ class PackageFixture(unittest.TestCase):
         self.command(port, "--host", host, "--out", target, "--build", build)
         return target
 
-    def cli(self, package, action, *args, success=True, timeout=60, preexec_fn=None):
+    def cli(self, package, action, *args, success=True, timeout=60):
         return self.command(package / "scripts/exec.py", action, *args, "--project-root", self.consumer,
-                            success=success, timeout=timeout, preexec_fn=preexec_fn)
+                            success=success, timeout=timeout)
 
     def json_cli(self, package, action, *args, timeout=60):
         return json.loads(self.cli(package, action, *args, timeout=timeout).stdout)
@@ -147,9 +149,10 @@ def release_tags(count=3):
     """The newest release tags whose tree can generate packages, newest last."""
     tags = subprocess.run(["git", "-C", str(PLUGIN), "tag", "--list", "v*", "--sort=version:refname"],
                           capture_output=True, text=True, check=True).stdout.split()
-    usable = [tag for tag in tags if subprocess.run(
-        ["git", "-C", str(PLUGIN), "cat-file", "-e", f"{tag}:distribution/port.py"], capture_output=True).returncode == 0]
-    return usable[-count:]
+    usable = (tag for tag in reversed(tags) if subprocess.run(
+        ["git", "-C", str(PLUGIN), "cat-file", "-e", f"{tag}:distribution/port.py"],
+        capture_output=True, check=False).returncode == 0)
+    return list(islice(usable, count))[::-1]
 
 
 def extract_tag(tag, target: Path) -> Path:

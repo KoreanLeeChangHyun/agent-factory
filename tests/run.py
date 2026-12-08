@@ -63,14 +63,20 @@ def count(pattern: str, text: str) -> int | None:
 
 def pytest_counts(text: str) -> dict[str, int]:
     """Expected failures (`xfail(strict=True)`, known defects pinned by refactoring phase 1) are counted, not hidden."""
-    summary = next((line for line in reversed(text.splitlines()) if re.search(r"\d+ (passed|failed|error)", line)), "")
-    return {name: int(number) for number, name in re.findall(r"(\d+) (passed|failed|skipped|xfailed|xpassed|errors?)", summary)}
+    for line in reversed(text.splitlines()):
+        summary = re.sub(r"\x1b\[[\d;]*m", "", line).strip(" =")
+        totals, _, duration = summary.rpartition(" in ")
+        if (re.fullmatch(r"\d+(?:\.\d+)?s(?: \((?:\d+ days?, )?\d+:\d+:\d+\))?", duration)
+                and re.fullmatch(r"(?:\d+ [\w -]+(?:, \d+ [\w -]+)*|no tests ran)", totals)):
+            return {name: int(number) for number, name in re.findall(
+                r"(\d+) (passed|failed|skipped|xfailed|xpassed|deselected|errors?)\b", totals)}
+    return {}
 
 
 def node_test_counts(text: str) -> dict[str, int]:
     """Node's TODO count is the extension's expected failures (tests/support/expected-failure.mjs)."""
-    counts = {name: value for name in ("pass", "fail", "skipped", "cancelled", "todo")
-              if (value := count(rf"^(?:#|ℹ) {name} (\d+)$", text)) is not None}
+    totals = dict(re.findall(r"^[#ℹ] (pass|fail|skipped|cancelled|todo) (\d+)$", text, re.MULTILINE))
+    counts = {name: int(totals[name]) for name in ("pass", "fail", "skipped", "cancelled", "todo") if name in totals}
     if "todo" in counts:
         counts["xfailed"] = counts.pop("todo")
     return counts
