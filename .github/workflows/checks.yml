@@ -1,0 +1,95 @@
+name: Code and security checks
+
+# Runs the development code and security checkers of the extension and plugin at the submodule commits this
+# repository records, plus a zero-finding scan of this repository's own files. Findings recorded in each repository's
+# baseline pass; a new one fails (extension scripts/check-*.baseline.json, plugin tests/contracts/*.baseline.json).
+# The release workflow (release.yml) is separate and unchanged. GitHub sets CI=true, so an unavailable tool fails.
+# Actions are pinned to commit SHAs (semgrep github-actions-mutable-action-tag); the comment names the tag.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  extension:
+    name: Extension checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check out the extension submodule
+        run: git -c url."https://github.com/".insteadOf="git@github.com:" submodule update --init extension
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install semgrep
+        run: python -m pip install --quiet semgrep
+      - name: Install dependencies
+        working-directory: extension
+        run: npm ci --no-audit --no-fund
+      - name: Lint and static checks
+        working-directory: extension
+        run: |
+          npm run lint
+          npm run check:static
+          npm run check:boundaries
+      - name: Code checker (eslint SonarJS, jscpd, knip)
+        working-directory: extension
+        run: npm run check:quality
+      - name: Security checker (semgrep, secrets, npm audit)
+        working-directory: extension
+        run: npm run check:security
+
+  plugin:
+    name: Plugin checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check out the plugin submodule
+        run: git -c url."https://github.com/".insteadOf="git@github.com:" submodule update --init plugin
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install checkers
+        working-directory: plugin
+        run: python -m pip install --quiet -r requirements.txt pip-audit semgrep
+      - name: Code and security checkers (ruff, semgrep, secrets, pip-audit)
+        working-directory: plugin
+        run: >-
+          python -m pytest -q -n 0
+          tests/contracts/test_static_analysis.py
+          tests/contracts/test_security_scan.py
+          tests/contracts/test_import_boundaries.py
+
+  workspace:
+    name: Workspace files
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install semgrep
+        run: python -m pip install --quiet semgrep
+      - name: Scan this repository's own files (no recorded findings)
+        run: |
+          # Submodule entries (mode 160000) are checked by their own jobs.
+          git ls-files -s | awk '$1 != "160000" { print $4 }' > "$RUNNER_TEMP/files.txt"
+          xargs -a "$RUNNER_TEMP/files.txt" -d '\n' semgrep scan --error --metrics=off --disable-version-check \
+            --config p/python --config p/javascript --config p/github-actions --config p/security-audit \
+            --config p/secrets --config p/gitleaks --
