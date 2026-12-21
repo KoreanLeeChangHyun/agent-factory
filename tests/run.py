@@ -148,7 +148,7 @@ def suites(workers: int) -> list[Suite]:
               [*uv, "--with-requirements", "requirements.txt", "python", "-m", "pytest", "tests", "-q",
                "-p", "no:cacheprovider", "-n", str(workers)], pytest_counts, skip=tool_skip("uv")),
         Suite("plugin/ruff", "static", TIERS, PLUGIN,
-              [*uv, "--with", "ruff>=0.16,<0.17", "ruff", "check", "--no-cache"], ruff_counts, skip=tool_skip("uv")),
+              [*uv, "--with", "ruff>=0.17,<0.18", "ruff", "check", "--no-cache"], ruff_counts, skip=tool_skip("uv")),
         Suite("extension/unit", "unit·contract·integration", TIERS, EXTENSION,
               ["node", "scripts/test.mjs", "--all"], node_test_counts, env={"TEST_WORKERS": str(workers)},
               skip=tool_skip("node")),

@@ -6,7 +6,8 @@
 // afterwards unless --keep; nothing else in the sandbox is touched.
 //
 //   node tests/system/debug-scenario.mjs list
-//   node tests/system/debug-scenario.mjs run all | extended | <name> [<name> ...] [--keep] [--chat 지휘자]
+//   node tests/system/debug-scenario.mjs run all | extended | <name> [<name> ...] [--keep] [--chat 지휘자] [--host ai|f5]
+//     (--host picks the AI sandbox from extension/scripts/sandbox-host.mjs or the Human's F5 sandbox, as in debug-chat.mjs)
 //
 // The run holds <bridge>/lease.json, so send, clear and reload through debug-chat.mjs from other sessions wait until it
 // ends; a restart from elsewhere (a window reload) still interrupts a scenario, which is then run once more.
@@ -19,12 +20,14 @@ import { rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { selectBridge } from "../../extension/scripts/debug-bridge-location.mjs";
 
 const CHAT_CLI = fileURLToPath(new URL("../../extension/scripts/debug-chat.mjs", import.meta.url));
-const STORAGE = "agent-factory.agent-factory-main-chat";
-const BRIDGE = [process.env.AGENT_FACTORY_DEBUG_BRIDGE,
-  join(homedir(), ".vscode-server", "data", "User", "globalStorage", STORAGE, "debug-bridge"),
-  join(homedir(), ".config", "Code", "User", "globalStorage", STORAGE, "debug-bridge")].filter(Boolean).find(path => existsSync(join(path, "bridge.json")));
+const hostIndex = process.argv.indexOf("--host");
+const SELECTED = selectBridge({ host: hostIndex > 0 ? process.argv[hostIndex + 1] : undefined });
+const BRIDGE = SELECTED.path;
+// Every debug-chat.mjs call of this run uses the same bridge.
+if (BRIDGE) process.env.AGENT_FACTORY_DEBUG_BRIDGE = BRIDGE;
 const RUNTIME_HOME = process.env.AGENT_FACTORY_HOME || join(homedir(), ".agent-factory");
 /** Where scenarios ask performers to write; each file name carries the scenario run, so runs never collide. */
 const OUTPUT_DIR = "docs/artifact/evidence";
@@ -48,6 +51,7 @@ const names = [];
 for (let index = 0; index < args.length; index++) {
   if (args[index] === "--keep") options.keep = true;
   else if (args[index] === "--chat") options.chat = args[++index];
+  else if (args[index] === "--host") index++;
   else names.push(args[index]);
 }
 
@@ -893,7 +897,7 @@ async function main() {
     return 0;
   }
   if (command !== "run") throw new Error("usage: debug-scenario.mjs list | run all | <name> ... [--keep]");
-  if (!BRIDGE) throw new Error("No chat test bridge found. Build the extension and reload the sandbox development host.");
+  if (!BRIDGE) throw new Error(SELECTED.error);
   // "all" is the regular suite; "extended" adds the slower provider and role scenarios, also selectable by name.
   const group = name => name === "all" ? Object.keys(SCENARIOS).filter(key => !SCENARIOS[key].extended)
     : name === "extended" ? Object.keys(SCENARIOS).filter(key => SCENARIOS[key].extended) : [name];
