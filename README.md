@@ -5,26 +5,28 @@ the MCP service, and the plugin — together with the shared project documentati
 single workspace. Each is an independent Git repository linked as a submodule that
 tracks its `main` branch.
 
-![The Conductor chat in VS Code: a request, two delegated tasks with their performers and results, and the Conductor's checked report](https://raw.githubusercontent.com/KoreanLeeChangHyun/agent-factory-vscode-extension/main/static/images/readme-chat.png)
+![An owner chat in VS Code: a request, the owner's task list, two delegated tasks with their helpers at work, and the owner's note on what it will check](https://raw.githubusercontent.com/KoreanLeeChangHyun/agent-factory-vscode-extension/main/static/images/readme-chat.png)
 
 ## How it works
 
-![You talk only to the Conductor. It writes a work request; performers carry it out and write a work report; the Conductor compares the report with the Done criteria before it answers you. A Verifier checks the work only when you ask.](https://raw.githubusercontent.com/KoreanLeeChangHyun/agent-factory-vscode-extension/main/static/images/readme-conductor.png)
+![You talk to an owner. For delegated work it writes a work request; helpers carry it out and write a work report; the owner compares the report with the Done criteria before it answers you. A verification helper checks the work only when you ask.](https://raw.githubusercontent.com/KoreanLeeChangHyun/agent-factory-vscode-extension/main/static/images/readme-conductor.png)
 
-- **One Conductor, many performers.** You talk to the Conductor; it delegates changes and
-  research to performers (Expert, Worker, Explorer or Scribe) in named domains, compares
-  each work report with the request's Done criteria, and reports what actually happened.
-  Verification runs when you ask for it; direct mode lets the Conductor work itself.
+- **Owners and helpers.** Every chat is an owner. You tell it what you want; it does small work
+  itself and hands larger parts to helpers (Build, Fix, Explore, Docs or Image), compares each
+  work report with the request's Done criteria, and reports what actually happened.
+  Verification runs when you ask for it.
+- **Owner to owner.** Owners talk to each other directly; type `@` and a session number, such
+  as `@S003`, to send that owner a message.
 - **Your CLIs, your logins.** Agents run in Codex, Claude Code or Antigravity. When a
   provider's quota runs out, every role moves to another provider automatically.
 
-![Architecture: the Conductor chat and Control Center in VS Code send work requests to the Agent Factory plugin, which starts sessions in the agent CLIs and records every run; the CLIs work in your project; the Control Center shows the runs live.](https://raw.githubusercontent.com/KoreanLeeChangHyun/agent-factory-vscode-extension/main/static/images/readme-architecture.png)
+![Architecture: the owner chats and the Control Center in VS Code send work requests to the Agent Factory plugin, which starts sessions in the agent CLIs and records every run; the CLIs work in your project; the Control Center shows the runs live.](https://raw.githubusercontent.com/KoreanLeeChangHyun/agent-factory-vscode-extension/main/static/images/readme-architecture.png)
 
 ## Core features
 
 - **Document system:** Organize sources, working knowledge, accepted specifications,
   progress, and lessons with clear ownership and one editable source per document.
-- **Contracts → Work–Verification loop:** Define workers, task goals, constraints, the
+- **Contracts → Work–Verification loop:** Define helpers, task goals, constraints, the
   file structure, and task order in a versioned contract, execute the contracted tasks,
   record results in the contract, and return verification findings for correction.
 - **Interviews:** Resolve material requirements and decisions through guided
@@ -32,7 +34,7 @@ tracks its `main` branch.
 - **Lessons learned:** Record errors and judgment differences, retrieve relevant
   experience before work, and consolidate supported lessons into rules when requested.
 
-The extension also provides the **Control Center** (performers by domain, usage, routing,
+The extension also provides the **Control Center** (owners with their helpers, usage, routing,
 logs, documents and notes), per-role **agent settings** with the Maestro set, the chat
 workspace (per-message actions, queue, concurrent sessions, isolation) and **Work Units**.
 See the [extension guide](https://github.com/KoreanLeeChangHyun/agent-factory-vscode-extension/blob/main/README.md)

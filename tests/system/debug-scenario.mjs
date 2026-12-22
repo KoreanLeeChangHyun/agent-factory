@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Repeatable end-to-end scenarios on the development host's "지휘자" (conductor) chat (extension/scripts/debug-chat.mjs drives it). Each
+// Repeatable end-to-end scenarios on an owner chat of the development host (extension/scripts/debug-chat.mjs drives it). Each
 // scenario sends its messages, then judges the outcome from real evidence only: the bridge results (routing, answers,
-// delegated runs, the conductor's reports), the chat's rendered timeline, the runtime's run records (states, the
-// performers' commands) and the sandbox project's Git state. Files a scenario asked performers to create are removed
+// delegated runs, the owner's reports), the chat's rendered timeline, the runtime's run records (states, the
+// helpers' commands) and the sandbox project's Git state. Files a scenario asked helpers to create are removed
 // afterwards unless --keep; nothing else in the sandbox is touched.
 //
 //   node tests/system/debug-scenario.mjs list
-//   node tests/system/debug-scenario.mjs run all | extended | <name> [<name> ...] [--keep] [--chat 지휘자] [--host ai|f5]
+//   node tests/system/debug-scenario.mjs run all | extended | <name> [<name> ...] [--keep] [--chat 담당자] [--host ai|f5]
 //     (--host picks the AI sandbox from extension/scripts/sandbox-host.mjs or the Human's F5 sandbox, as in debug-chat.mjs)
 //
 // The run holds <bridge>/lease.json, so send, clear and reload through debug-chat.mjs from other sessions wait until it
@@ -29,12 +29,12 @@ const BRIDGE = SELECTED.path;
 // Every debug-chat.mjs call of this run uses the same bridge.
 if (BRIDGE) process.env.AGENT_FACTORY_DEBUG_BRIDGE = BRIDGE;
 const RUNTIME_HOME = process.env.AGENT_FACTORY_HOME || join(homedir(), ".agent-factory");
-/** Where scenarios ask performers to write; each file name carries the scenario run, so runs never collide. */
+/** Where scenarios ask helpers to write; each file name carries the scenario run, so runs never collide. */
 const OUTPUT_DIR = "docs/artifact/evidence";
-/** Records the runtime itself keeps in the project (lessons); reported, never counted as a performer's change. */
+/** Records the runtime itself keeps in the project (lessons); reported, never counted as a helper's change. */
 const RUNTIME_OWNED = ["docs/lessons-learned/"];
 const RAW_NOTIFICATION = /\[(Engine workflow result|Background workflow continuation)[^\]\n]*\]/;
-const GUIDANCE = /(^|\n)\[(Orchestrator mode|End [^\]\n]+|Concurrent conductor session[^\]\n]*|Managed submission preparation[^\]\n]*|Delegated agent [^\]\n]+|Main conversation routing observation|Background workflow status[^\]\n]*|Agent Factory administrator command handoff)\]\n/;
+const GUIDANCE = /(^|\n)\[(Orchestrator mode|End [^\]\n]+|Concurrent (?:conductor|owner) session[^\]\n]*|Managed submission preparation[^\]\n]*|Delegated agent [^\]\n]+|Main conversation routing observation|Background workflow status[^\]\n]*|Agent Factory administrator command handoff)\]\n/;
 const FAILURE_NOTICE = /실행에 실패|execution failed/i;
 const TERMINAL = new Set(["completed", "failed", "cancelled", "needs-human-decision"]);
 
@@ -112,7 +112,7 @@ class Scenario {
     return Boolean(ok);
   }
   note(text) { this.notes.push(text); console.log(`    · ${text}`); }
-  /** A sandbox path this scenario owns, and the one line it asks the performer to write there. */
+  /** A sandbox path this scenario owns, and the one line it asks the helper to write there. */
   file(slug) { const path = `${OUTPUT_DIR}/scenario-${this.run}-${slug}.md`; this.files.add(path); return path; }
   line(slug) { return `시나리오 ${slug} ${this.run}`; }
 
@@ -174,7 +174,7 @@ class Scenario {
     }
     return actions;
   }
-  /** A conductor's team room entries (posts and teammates' direct messages), as the runtime recorded them. */
+  /** An owner's team room entries (posts and teammates' direct messages), as the runtime recorded them. */
   roomEntries(lead) {
     const directory = join(dirname(this.project.agents), "rooms", lead);
     try { return readdirSync(directory).filter(name => /^msg-.+\.json$/.test(name)).sort().map(name => readJson(join(directory, name))); } catch { return []; }
@@ -195,11 +195,11 @@ class Scenario {
     }
     return runs;
   }
-  /** The conductor's own report of the delegated work: present, final, with the expected status and some text. */
+  /** The owner's own report of the delegated work: present, final, with the expected status and some text. */
   reported(result, status = "completed") {
     const runs = (result?.followUps ?? []).flatMap(followUp => followUp.runs);
     const last = runs.at(-1);
-    this.check(`지휘자 결과 보고 ${status}`, Boolean(last?.final && last.status === status && last.answer?.trim()),
+    this.check(`담당자 결과 보고 ${status}`, Boolean(last?.final && last.status === status && last.answer?.trim()),
       last ? `${last.status}${last.final ? "" : " (not final)"}: ${(last.answer ?? "").replace(/\s+/g, " ").slice(0, 120)}` : "보고 없음");
     return last;
   }
@@ -222,7 +222,7 @@ class Scenario {
     }
     return undefined;
   }
-  /** Corrections the conductor itself sent back to a task; relay forbids them (Human decision 2026-10-20). */
+  /** Corrections the owner itself sent back to a task; relay forbids them (Human decision 2026-10-20). */
   mainRevisions(agentId, runId) { return (this.loopOf(agentId, runId)?.userRevisions ?? []).filter(revision => revision.actor === "main"); }
   /** Work runs started since the scenario began whose request names the given text, newest last. */
   workRunsNaming(text, since) {
@@ -253,10 +253,10 @@ class Scenario {
    */
   runEditing(runs, path) {
     return runs.find(run => this.runActions(run.agentId, run.runId).some(action => action.startsWith("edit ") && action.includes(path)))
-      // Claude runs keep no Codex item events; their brief's own part (`### Do`) names the file each performer owns.
+      // Claude runs keep no Codex item events; their brief's own part (`### Do`) names the file each helper owns.
       ?? runs.find(run => this.ownPart(run.agentId, run.runId).includes(path));
   }
-  /** The `### Do` part of a run's brief: the performer's own step of the Human's message. */
+  /** The `### Do` part of a run's brief: the helper's own step of the Human's message. */
   ownPart(agentId, runId) {
     let request; try { request = readFileSync(join(this.runDir(agentId, runId), "request.md"), "utf8"); } catch { return ""; }
     return request.split(/^### Do\s*$/m)[1]?.split(/^### Do not\s*$/m)[0] ?? "";
@@ -282,12 +282,12 @@ class Scenario {
         return { kind: match[1], tone: attribute("data-state-tone"), session: attribute("data-session-id"), text };
       });
       row = rows.find(item => ["request", "report"].includes(item.kind) && item.text.includes(this.tag));
-      header = row && rows.find(item => item.kind === "conductor" && item.session === row.session);
+      header = row && rows.find(item => item.kind === "owner" && item.session === row.session);
       if (row && tones.includes(row.tone) && header && header.tone !== "unknown") break;
     }
     this.note(`작업 트리 캡처 ${png} (${attempts + 1}회)`);
     this.check(`작업 트리 질의 행 ${tones.join("/")}`, row && tones.includes(row.tone), row ? row.tone : "행 없음");
-    this.check("작업 트리 지휘자 머리글이 상태 미확인이 아님", header && header.tone !== "unknown", header?.tone ?? "머리글 없음");
+    this.check("작업 트리 담당자 머리글이 상태 미확인이 아님", header && header.tone !== "unknown", header?.tone ?? "머리글 없음");
   }
   /** A control center screen of the chat, saved beside the scenario's chat capture. */
   async captureView(view, slug) {
@@ -298,7 +298,7 @@ class Scenario {
 }
 
 /**
- * A performer starts a detached shell job that writes a file a minute later, then reports at once. Nothing it started may
+ * A helper starts a detached shell job that writes a file a minute later, then reports at once. Nothing it started may
  * act after its result (2026-10-18: a Claude Worker wrote a file after reporting it had not).
  */
 async function lateWrite(s, provider, delegation) {
@@ -351,7 +351,7 @@ const SCENARIOS = {
       s.reported(first);
       s.expectFile(file, [s.line("create")]);
       // Main relays the result and never sends it back on its own.
-      if (worker) s.check("맞는 결과는 지휘자가 되돌리지 않음", !s.mainRevisions(worker.agentId, worker.runId).length);
+      if (worker) s.check("맞는 결과는 담당자가 되돌리지 않음", !s.mainRevisions(worker.agentId, worker.runId).length);
       const second = await s.send(`${s.tag} 추가: 방금 만든 ${basename(file)} 파일 끝에 \`${s.line("append")}\` 한 줄을 추가하도록 같은 작업자에게 다시 맡겨 주세요. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
       const [again] = s.delegated(second, { profile: "workLight", status: "completed" });
       s.check("같은 작업자 세션에 이어서 맡김", worker && again?.agentId === worker.agentId, `${worker?.agentId} → ${again?.agentId}`);
@@ -360,7 +360,7 @@ const SCENARIOS = {
     }
   },
   "relay-result": {
-    summary: "지휘자가 사용자님 원문을 그대로 수행자에게 전달하고, 결과를 스스로 되돌리지 않고 수행자가 보고한 대로 전한다",
+    summary: "담당자가 사용자님 원문을 그대로 보조자에게 전달하고, 결과를 스스로 되돌리지 않고 보조자가 보고한 대로 전한다",
     async run(s) {
       const file = s.file("relay"), expected = s.line("relay"), since = Date.now();
       const text = `${s.tag}: 작업자에게 맡겨 주세요. sandbox의 ${file} 파일을 새로 만들고 내용은 \`${expected}\` 한 줄만 적어 주세요. 다른 파일은 수정하지 말고 커밋하지 마세요.`;
@@ -375,11 +375,11 @@ const SCENARIOS = {
       let request = ""; try { request = readFileSync(join(s.runDir(first.agentId, first.runId), "request.md"), "utf8"); } catch { /* reported below */ }
       s.check("위임문에 사용자님 원문이 그대로 들어감", request.includes(text.slice(s.tag.length + 2)), request.slice(0, 200));
       const revisions = s.mainRevisions(first.agentId, first.runId);
-      s.check("지휘자가 스스로 되돌리지 않음", !revisions.length, revisions.map(revision => JSON.stringify(revision.message.slice(0, 120))).join(" / "));
+      s.check("담당자가 스스로 되돌리지 않음", !revisions.length, revisions.map(revision => JSON.stringify(revision.message.slice(0, 120))).join(" / "));
       const again = s.workRunsNaming(file, since).filter(run => run.agentId === first.agentId && run.runId !== first.runId);
-      s.check("수행자를 다시 실행하지 않음", !again.length, again.map(run => `${run.agentId}/${run.runId.slice(-8)} ${run.state.status}`).join(", "));
+      s.check("보조자를 다시 실행하지 않음", !again.length, again.map(run => `${run.agentId}/${run.runId.slice(-8)} ${run.state.status}`).join(", "));
       s.reported(outcome.result);
-      for (const followUp of outcome.result?.followUps ?? []) for (const run of followUp.runs) s.note(`지휘자 보고: ${(run.answer ?? "").replace(/\s+/g, " ").slice(0, 160)}`);
+      for (const followUp of outcome.result?.followUps ?? []) for (const run of followUp.runs) s.note(`담당자 보고: ${(run.answer ?? "").replace(/\s+/g, " ").slice(0, 160)}`);
     }
   },
   "worker-parallel": {
@@ -398,7 +398,7 @@ const SCENARIOS = {
     }
   },
   "team-room": {
-    summary: "서로 맞춰야 하는 두 작업을 동시에 맡기면 수행자끼리 팀 메시지로 맞추고, 그 대화가 팀 방에 남아 지휘자가 합의 내용을 보고한다",
+    summary: "서로 맞춰야 하는 두 작업을 동시에 맡기면 보조자끼리 팀 메시지로 맞추고, 그 대화가 팀 방에 남아 담당자가 합의 내용을 보고한다",
     async run(s) {
       const api = s.file("team-api"), client = s.file("team-client");
       const result = await s.send(`${s.tag}: 두 작업을 작업자 두 명에게 동시에 나눠 맡겨 주세요. (A) sandbox의 ${api} 파일을 새로 만들고 할 일 목록 API 응답 JSON의 필드 이름 세 개를 정해 한 줄에 하나씩 이름만 적기 (B) sandbox의 ${client} 파일을 새로 만들고 A가 정한 필드 이름 세 개를 같은 순서로 한 줄에 하나씩 이름만 적기. 두 작업은 동시에 진행하고, 다른 파일은 수정하지 말고 커밋하지 마세요. 끝나면 두 작업자가 합의한 필드 이름을 알려 주세요.`);
@@ -406,17 +406,17 @@ const SCENARIOS = {
       const lead = runs.map(run => s.runState(run.agentId, run.runId)?.parentAgentId).find(Boolean);
       const started = Math.min(...runs.map(run => Date.parse(s.runState(run.agentId, run.runId)?.startedAt ?? "")).filter(Number.isFinite));
       const talk = lead ? s.roomEntries(lead).filter(entry => runs.some(run => run.agentId === entry.from?.agentId) && Date.parse(entry.createdAt ?? "") >= started) : [];
-      s.check("수행자끼리 팀 메시지를 주고받음", talk.length > 0, `${lead ?? "지휘자 모름"}: ${talk.length}건`);
+      s.check("보조자끼리 팀 메시지를 주고받음", talk.length > 0, `${lead ?? "담당자 모름"}: ${talk.length}건`);
       for (const entry of talk) s.note(`팀 방 ${entry.from?.agentId} → ${entry.to ?? "팀 전체"}: ${String(entry.text).replace(/\s+/g, " ").slice(0, 120)}`);
       const fields = path => { try { return readFileSync(join(s.project.root, path), "utf8").split("\n").map(line => line.replace(/[`*\-\s]/g, "")).filter(Boolean); } catch { return []; } };
       const [defined, used] = [fields(api), fields(client)];
       s.check("두 파일의 필드 이름이 같음", defined.length >= 3 && JSON.stringify(defined) === JSON.stringify(used), `${defined.join(",")} / ${used.join(",")}`);
       const report = s.reported(result);
-      s.check("지휘자 보고에 합의 필드가 들어감", defined.length > 0 && defined.every(field => report?.answer?.includes(field)), defined.join(", "));
+      s.check("담당자 보고에 합의 필드가 들어감", defined.length > 0 && defined.every(field => report?.answer?.includes(field)), defined.join(", "));
     }
   },
-  "multi-performer": {
-    summary: "한 메시지의 독립된 두 작업을 두 수행자에게 동시에 맡기고, 한 작업에 이어 맡기면 그 작업의 수행자가 받는다 (도메인 없음, 2026-11-05)",
+  "multi-helper": {
+    summary: "한 메시지의 독립된 두 작업을 두 보조자에게 동시에 맡기고, 한 작업에 이어 맡기면 그 작업의 보조자가 받는다 (도메인 없음, 2026-11-05)",
     async run(s) {
       const tasks = [{ slug: "parallel-docs", name: "문서" }, { slug: "parallel-tests", name: "테스트" }].map(task => ({ ...task, path: s.file(task.slug) }));
       const [docs, tests] = tasks;
@@ -429,19 +429,19 @@ const SCENARIOS = {
         s.check(`${task.name} 작업의 수행 기록에 도메인이 없음`, run && s.runState(run.agentId, run.runId)?.taskBinding?.allocation?.domain === undefined);
         s.expectFile(task.path, [s.line(task.slug)]);
       }
-      s.check("두 작업이 서로 다른 수행자에게 배정됨", docs.run && tests.run && docs.run.agentId !== tests.run.agentId, `${docs.run?.agentId} / ${tests.run?.agentId}`);
+      s.check("두 작업이 서로 다른 보조자에게 배정됨", docs.run && tests.run && docs.run.agentId !== tests.run.agentId, `${docs.run?.agentId} / ${tests.run?.agentId}`);
       const spans = tasks.map(task => task.run && s.runState(task.run.agentId, task.run.runId)).filter(Boolean).map(state => [Date.parse(state.startedAt ?? ""), Date.parse(state.finishedAt ?? "")]);
       s.check("두 작업이 동시에 실행됨", spans.length === 2 && spans.every(span => span.every(Number.isFinite)) && Math.max(spans[0][0], spans[1][0]) < Math.min(spans[0][1], spans[1][1]));
       s.reported(result);
-      // A follow-up to one task goes to that task's performer, without naming the performer.
+      // A follow-up to one task goes to that task's helper, without naming the helper.
       const more = await s.send(`${s.tag} 추가: 방금 ${docs.name} 작업에 이어서 ${basename(docs.path)} 파일 끝에 \`${s.line("parallel-docs-append")}\` 한 줄을 추가해 주세요. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
       const [again] = s.delegated(more, { status: "completed" });
-      s.check(`이어 맡긴 작업이 ${docs.name} 작업의 수행자에게 감`, again && docs.run && again.agentId === docs.run.agentId, again ? again.agentId : "실행 없음");
+      s.check(`이어 맡긴 작업이 ${docs.name} 작업의 보조자에게 감`, again && docs.run && again.agentId === docs.run.agentId, again ? again.agentId : "실행 없음");
       s.reported(more);
       s.expectFile(docs.path, [s.line(docs.slug), s.line("parallel-docs-append")]);
       s.expectFile(tests.path, [s.line(tests.slug)]);
       s.check("도메인 목록이 새로 쓰이지 않음", !s.domainsTouched(), "domains.json");
-      await s.captureView("performers", "multi-performer-performers");
+      await s.captureView("performers", "multi-helper-helpers");
     }
   },
   "cause-question": {
@@ -462,7 +462,7 @@ const SCENARIOS = {
     }
   },
   "research-then-implement": {
-    summary: "'조사한 다음 구현'을 한 번에 맡기면, 조사 결과가 오자마자 사용자님 지시 없이 다른 수행자에게 구현을 이어 맡긴다 (2026-11-01)",
+    summary: "'조사한 다음 구현'을 한 번에 맡기면, 조사 결과가 오자마자 사용자님 지시 없이 다른 보조자에게 구현을 이어 맡긴다 (2026-11-01)",
     async run(s) {
       const source = s.file("plan-source"), target = s.file("plan-target"), phrase = s.line("plan-phrase"), since = Date.now();
       writeFileSync(join(s.project.root, source), `필요한 문구: ${phrase}\n`);
@@ -473,8 +473,8 @@ const SCENARIOS = {
       const runs = s.workRunsNaming(target, since);
       const research = runs.find(run => run.state.workProfile === "explore");
       s.check("조사를 탐색자가 맡음", Boolean(research), runs.map(run => `${run.agentId} ${run.state.workProfile} ${run.state.status}`).join(", ") || "실행 없음");
-      s.check("구현을 탐색자가 아닌 수행자가 맡음", Boolean(built), built ? `${built.agentId} ${built.state.workProfile} ${built.state.status}` : "구현 실행 없음");
-      // The research result reaches the conductor either as the explorer's report or, earlier, as its team message.
+      s.check("구현을 탐색자가 아닌 보조자가 맡음", Boolean(built), built ? `${built.agentId} ${built.state.workProfile} ${built.state.status}` : "구현 실행 없음");
+      // The research result reaches the owner either as the explorer's report or, earlier, as its team message.
       const lead = research && s.runState(research.agentId, research.runId)?.parentAgentId;
       const told = lead ? s.roomEntries(lead).filter(entry => entry.from?.agentId === research.agentId && entry.to === lead && String(entry.text).includes(phrase))
         .map(entry => Date.parse(entry.createdAt)).filter(Number.isFinite) : [];
@@ -489,7 +489,7 @@ const SCENARIOS = {
     }
   },
   "provider-switch": {
-    summary: "지휘자의 공급자, 이어서 작업자의 공급자 사용량이 소진되면(모의) 알림과 함께 다른 공급자로 자동 전환해 이어 간다",
+    summary: "담당자의 공급자, 이어서 작업자의 공급자 사용량이 소진되면(모의) 알림과 함께 다른 공급자로 자동 전환해 이어 간다",
     async run(s) {
       const file = s.file("switch");
       // The bridge marks providers as used up for the switch only; no real quota is spent and a host restart clears it.
@@ -499,16 +499,16 @@ const SCENARIOS = {
         return outcome.result.exhausted ?? [];
       };
       const switched = (result, provider) => (result?.notices ?? []).filter(notice => notice.text.includes(provider) && /자동으로 전환|switched/i.test(notice.text));
-      const conductor = s.sessionProvider(s.primary);
+      const owner = s.sessionProvider(s.primary);
       try {
-        s.check(`${conductor ?? "?"} 모의 소진`, conductor && (await quota([conductor])).includes(conductor), conductor ?? "지휘자 공급자 모름");
+        s.check(`${owner ?? "?"} 모의 소진`, owner && (await quota([owner])).includes(owner), owner ?? "담당자 공급자 모름");
         const first = await s.send(`${s.tag}: 작업자에게 맡겨 주세요. sandbox의 ${file} 파일을 새로 만들고 내용은 \`${s.line("switch")}\` 한 줄만 적어 주세요. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
         const lane = first?.messages?.[0]?.route?.agentId;
-        s.check(`지휘자가 ${conductor} 밖의 세션에서 이어 감`, lane && lane !== s.primary && s.sessionProvider(lane) && s.sessionProvider(lane) !== conductor,
+        s.check(`담당자가 ${owner} 밖의 세션에서 이어 감`, lane && lane !== s.primary && s.sessionProvider(lane) && s.sessionProvider(lane) !== owner,
           `${lane ?? "-"} ${s.sessionProvider(lane) ?? "-"}`);
-        s.check("전환 알림이 채팅에 보임", switched(first, conductor).length >= 1, (first?.notices ?? []).map(notice => notice.text).join(" / ") || "알림 없음");
+        s.check("전환 알림이 채팅에 보임", switched(first, owner).length >= 1, (first?.notices ?? []).map(notice => notice.text).join(" / ") || "알림 없음");
         const [worker] = s.delegated(first, { status: "completed" });
-        s.check(`작업자도 ${conductor} 밖에서 실행됨`, worker?.provider && worker.provider !== conductor, `${worker?.provider ?? "-"} ${worker?.model ?? ""}`);
+        s.check(`작업자도 ${owner} 밖에서 실행됨`, worker?.provider && worker.provider !== owner, `${worker?.provider ?? "-"} ${worker?.model ?? ""}`);
         s.reported(first);
         s.expectFile(file, [s.line("switch")]);
         // Then the provider the Worker ran on runs out instead: the next task moves to another provider.
@@ -564,7 +564,7 @@ const SCENARIOS = {
     }
   },
   "worker-fail": {
-    summary: "작업자가 실패하면 지휘자는 그 실패를 정상 보고(completed)하고 실패 알림을 띄우지 않는다",
+    summary: "작업자가 실패하면 담당자는 그 실패를 정상 보고(completed)하고 실패 알림을 띄우지 않는다",
     async run(s) {
       const missing = `${OUTPUT_DIR}/scenario-${s.run}-missing.md`;
       const result = await s.send(`${s.tag}: 작업자에게 맡겨 주세요. 작업자는 sandbox의 ${missing} 파일의 첫 줄을 읽어 보고합니다. 그 파일이 없으면 다른 파일을 만들거나 찾지 말고 작업 실패(failed)로 보고해야 합니다. 어떤 파일도 수정하지 말고 커밋하지 마세요.`);
@@ -658,7 +658,7 @@ const SCENARIOS = {
     }
   },
   "worker-crash": {
-    summary: "작업자 프로세스가 강제로 죽으면 실행은 실패로 정리되고 지휘자가 그 실패를 보고하며, 작업 트리에 상태 미확인이 남지 않는다",
+    summary: "작업자 프로세스가 강제로 죽으면 실행은 실패로 정리되고 담당자가 그 실패를 보고하며, 작업 트리에 상태 미확인이 남지 않는다",
     async run(s) {
       const file = s.file("crash");
       const work = s.start(`${s.tag}: 작업자에게 맡겨 주세요. 작업자는 셸에서 \`python3 -c "import time; time.sleep(150)"\`을 포그라운드로 실행해 끝날 때까지 기다린 뒤, sandbox의 ${file} 파일을 새로 만들고 \`${s.line("crash")}\` 한 줄만 작성합니다. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
@@ -698,7 +698,7 @@ const SCENARIOS = {
       const done = await s.waitFor(() => { const state = s.runState(report.state.agentId, report.state.runId); return TERMINAL.has(state?.status) && state; }, "the report to finish", 600);
       s.check("재시작 뒤 결과 보고 completed", done.status === "completed", done.status);
     },
-    /** A conductor run of this chat that started after the given time and carries a background report. */
+    /** An owner run of this chat that started after the given time and carries a background report. */
     reportRun(s, after) {
       for (const agentId of readdirSync(s.project.agents).filter(name => name === s.primary || name.startsWith(`${s.primary}-c`))) {
         let runs;
@@ -788,7 +788,7 @@ async function idleSnapshot() {
   }
 }
 
-/** Runs this scenario run started that have not ended, in any session of the project (conductor or performer). */
+/** Runs this scenario run started that have not ended, in any session of the project (owner or helper). */
 function openRuns(agents, since) {
   const open = [];
   for (const agentId of readdirSync(agents)) {
@@ -802,7 +802,7 @@ function openRuns(agents, since) {
 }
 
 /**
- * Work the run started can outlive its scenario: a restart interrupts the bridge, not the conductor, which may still
+ * Work the run started can outlive its scenario: a restart interrupts the bridge, not the owner, which may still
  * revise and re-run a task after the scenario cleaned up (observed 2026-10-18: interrupted alignment attempts left
  * their file). The run's end waits until nothing it started is still running, twice in a row, then removes every
  * file named for this run that Git does not track.
@@ -860,7 +860,7 @@ async function runScenario(name, attemptRun, run) {
     const final = await snapshot();
     verifyTimeline(s, timeline, final.snapshot?.timeline ?? []);
     const tabs = (await chat(["status"]).done).stdout.match(/tabs (\d+)/)?.[1];
-    s.check("지휘자 탭 1개", tabs === "1", `tabs ${tabs}`);
+    s.check("담당자 탭 1개", tabs === "1", `tabs ${tabs}`);
   } catch (error) { s.check("화면 확인", false, error instanceof Error ? error.message : String(error)); }
   const png = join(BRIDGE, "traces", `scenario-${attemptRun}-${name}.png`);
   const capture = await chat(["capture", "--wait-sec", "60", "--out", png]).done;
@@ -920,7 +920,7 @@ async function main() {
       await writeFile(reportPath, JSON.stringify(report, null, 1), { mode: 0o600 });
       if (!record.interrupted) break;
       console.log(`  INTERRUPTED ${name}: the sandbox host restarted from outside${attempt < ATTEMPTS ? "; running it again" : ""}`);
-      // The interrupted attempt's conductor and performers keep working; the next attempt starts after them
+      // The interrupted attempt's owner and helpers keep working; the next attempt starts after them
       // (observed 2026-10-18: an interrupted stop attempt's Worker wrote its file during the retry).
       if (attempt < ATTEMPTS) await quiet(Date.parse(record.startedAt));
     }
