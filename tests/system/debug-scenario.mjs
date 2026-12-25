@@ -256,10 +256,13 @@ class Scenario {
       // Claude runs keep no Codex item events; their brief's own part (`### Do`) names the file each helper owns.
       ?? runs.find(run => this.ownPart(run.agentId, run.runId).includes(path));
   }
-  /** The `### Do` part of a run's brief: the helper's own step of the Human's message. */
+  /**
+   * The helper's own step of the Human's message in a run's brief: its `### Do` part, or the `## Scope` of an owner's
+   * brief (direct mode), whose `## Goal` quotes the whole message.
+   */
   ownPart(agentId, runId) {
     let request; try { request = readFileSync(join(this.runDir(agentId, runId), "request.md"), "utf8"); } catch { return ""; }
-    return request.split(/^### Do\s*$/m)[1]?.split(/^### Do not\s*$/m)[0] ?? "";
+    return request.split(/^### Do\s*$/m)[1]?.split(/^### Do not\s*$/m)[0] ?? request.split(/^## Scope\s*$/m)[1]?.split(/^## /m)[0] ?? "";
   }
   /**
    * The work tree as drawn: the row whose title starts with this scenario's tag and its session header, read from the
@@ -434,7 +437,7 @@ const SCENARIOS = {
       s.check("두 작업이 동시에 실행됨", spans.length === 2 && spans.every(span => span.every(Number.isFinite)) && Math.max(spans[0][0], spans[1][0]) < Math.min(spans[0][1], spans[1][1]));
       s.reported(result);
       // A follow-up to one task goes to that task's helper, without naming the helper.
-      const more = await s.send(`${s.tag} 추가: 방금 ${docs.name} 작업에 이어서 ${basename(docs.path)} 파일 끝에 \`${s.line("parallel-docs-append")}\` 한 줄을 추가해 주세요. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
+      const more = await s.send(`${s.tag} 추가: 방금 ${docs.name} 작업에 이어지는 일을 작업자에게 맡겨 주세요. ${basename(docs.path)} 파일 끝에 \`${s.line("parallel-docs-append")}\` 한 줄을 추가해 주세요. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
       const [again] = s.delegated(more, { status: "completed" });
       s.check(`이어 맡긴 작업이 ${docs.name} 작업의 보조자에게 감`, again && docs.run && again.agentId === docs.run.agentId, again ? again.agentId : "실행 없음");
       s.reported(more);
@@ -503,9 +506,10 @@ const SCENARIOS = {
       try {
         s.check(`${owner ?? "?"} 모의 소진`, owner && (await quota([owner])).includes(owner), owner ?? "담당자 공급자 모름");
         const first = await s.send(`${s.tag}: 작업자에게 맡겨 주세요. sandbox의 ${file} 파일을 새로 만들고 내용은 \`${s.line("switch")}\` 한 줄만 적어 주세요. 다른 파일은 수정하지 말고 커밋하지 마세요.`);
-        const lane = first?.messages?.[0]?.route?.agentId;
-        s.check(`담당자가 ${owner} 밖의 세션에서 이어 감`, lane && lane !== s.primary && s.sessionProvider(lane) && s.sessionProvider(lane) !== owner,
-          `${lane ?? "-"} ${s.sessionProvider(lane) ?? "-"}`);
+        // The chat keeps its session and moves it to the other provider, so the run that answered decides.
+        const answering = first?.messages?.[0]?.runs?.at(-1);
+        const moved = answering && s.runState(answering.agentId, answering.runId)?.provider;
+        s.check(`담당자가 ${owner} 밖의 공급자로 이어 감`, moved && moved !== owner, `${answering?.agentId ?? "-"} ${moved ?? "-"}`);
         s.check("전환 알림이 채팅에 보임", switched(first, owner).length >= 1, (first?.notices ?? []).map(notice => notice.text).join(" / ") || "알림 없음");
         const [worker] = s.delegated(first, { status: "completed" });
         s.check(`작업자도 ${owner} 밖에서 실행됨`, worker?.provider && worker.provider !== owner, `${worker?.provider ?? "-"} ${worker?.model ?? ""}`);
@@ -539,10 +543,10 @@ const SCENARIOS = {
       s.check("작업자가 끝나기 전에 답함", !workerState?.finishedAt || Date.parse(question?.settledAt ?? "") < Date.parse(workerState.finishedAt));
       const outcome = await work.done;
       s.verifyMessage(outcome, "settled");
-      const delegating = outcome.result?.messages?.[0]?.route?.agentId;
+      const delegating = s.runState(running.agentId, running.runId)?.parentAgentId;
       // The delegating session finishes its turn once the work is accepted, so it may answer too: delegated work runs in
       // the background (2026-10-18). What matters is the immediate answer above and the work finishing below.
-      s.note(`질문에 답한 세션 ${question?.messages?.[0]?.route?.agentId ?? "-"} · 작업을 맡긴 세션 ${delegating ?? "-"}`);
+      s.note(`질문에 답한 세션 ${question?.messages?.[0]?.runs?.at(-1)?.agentId ?? "-"} · 작업을 맡긴 세션 ${delegating ?? "-"}`);
       s.delegated(outcome.result, { status: "completed" });
       s.reported(outcome.result);
       s.expectFile(file, [s.line("busy")]);
@@ -672,7 +676,12 @@ const SCENARIOS = {
       const outcome = await work.done;
       s.verifyMessage(outcome, "settled");
       s.reported(outcome.result);
-      s.expectAbsent(file);
+      // The owner may send the failed work to a helper once more; only that new run may have written the file.
+      const retry = s.workRunsNaming(file, Date.parse(ended.finishedAt)).at(-1);
+      if (retry) {
+        s.check("다시 맡긴 작업이 completed로 끝남", retry.state.status === "completed", `${retry.agentId} ${retry.state.status}`);
+        s.expectFile(file, [s.line("crash")]);
+      } else s.expectAbsent(file);
       const loop = s.loopOf(running.agentId, running.runId);
       s.check("루프가 진행 중으로 남지 않음", loop && loop.status !== "active", `${loop?.status} ${loop?.controlPlaneError?.code ?? ""}`);
       await s.expectTreeRow("crash-tree", ["failed", "completed"]);
@@ -694,7 +703,7 @@ const SCENARIOS = {
       s.expectFile(file, [s.line("restart")]);
       // The report is delivered by the restarted host to the session that dispatched the work.
       const report = await s.waitFor(() => this.reportRun(s, Date.parse(worker.finishedAt)), "the report to the dispatching session", 600);
-      s.check("재시작 뒤 결과 보고가 맡긴 세션에 전달됨", report.state.agentId === outcome.result?.messages?.[0]?.route?.agentId, `${report.state.agentId} ${report.state.runId}`);
+      s.check("재시작 뒤 결과 보고가 맡긴 세션에 전달됨", report.state.agentId === s.runState(running.agentId, running.runId)?.parentAgentId, `${report.state.agentId} ${report.state.runId}`);
       const done = await s.waitFor(() => { const state = s.runState(report.state.agentId, report.state.runId); return TERMINAL.has(state?.status) && state; }, "the report to finish", 600);
       s.check("재시작 뒤 결과 보고 completed", done.status === "completed", done.status);
     },
